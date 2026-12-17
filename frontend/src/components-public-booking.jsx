@@ -5,9 +5,9 @@
 // ============================================================
 
 import { useState, useEffect, useRef } from 'react';
-import { useClarityPage, useClarityAction } from '../hooks/useClarityPage.js';
+import { useClarityPage, useClarityAction } from './hooks/useClarityPage.js';
 import { useParams } from 'react-router-dom';
-import usePageMeta from '../utils/usePageMeta';
+import usePageMeta from './utils/usePageMeta.jsx';
 
 export default function PublicBookingPage() {
   const { pageId } = useParams();
