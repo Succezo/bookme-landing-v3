@@ -1,0 +1,10 @@
+const fs = require('fs');
+const path = require('path');
+const result = fs.readFileSync(path.join(__dirname, '../server.js'));
+console.log('Type:', typeof result);
+console.log('Is Buffer:', Buffer.isBuffer(result));
+console.log('Length:', result.length);
+const str = result.toString('utf8');
+console.log('String length:', str.length);
+const match = str.match(new RegExp('CREATE TABLE IF NOT EXISTS ' + 'pages' + ' \\([\\s\\S]*?\\n\\);'));
+console.log('Regex match:', match ? 'YES' : 'NO');

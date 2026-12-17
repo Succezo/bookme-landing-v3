@@ -1,0 +1,29 @@
+{
+  "name": "bookme-landing",
+  "version": "2.0.0",
+  "description": "BookMe \u2014 AI-powered landing page platform with booking, CRM, payments, and analytics",
+  "private": true,
+  "scripts": {
+    "setup": "cd backend && node setup.js",
+    "dev": "cd backend && node server.js",
+    "deploy": "bash deploy.sh",
+    "build": "cd frontend && npm run build",
+    "start": "cd backend && pm2 start ecosystem.config.js --env production",
+    "restart": "pm2 restart bookme-landing",
+    "stop": "pm2 stop bookme-landing",
+    "logs": "pm2 logs bookme-landing",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "test": "node check-syntax.cjs && npm --prefix backend test",
+    "test:smoke": "node scripts/smoke-api.cjs",
+    "test:postgres": "powershell -NoProfile -File scripts/test-postgres.ps1"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "frontend",
+    "backend"
+  ]
+}
