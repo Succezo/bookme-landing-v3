@@ -547,7 +547,7 @@ function rebuildPageIndex(pageId) {
 // mutations (simpler and more robust than monkey-patching express routes).
 
 // Pages hooks
-const _origPagePost = app._router.stack.filter(l => l.route?.path === '/api/pages' && l.route?.methods?.post);
+const _origPagePost = (app._router || app.router).stack.filter(l => l.route?.path === '/api/pages' && l.route?.methods?.post);
 // After a page is created, we index it via our own route wrapper below.
 
 // ── 7. Search Routes ──────────────────────────────────────────
@@ -1376,7 +1376,7 @@ function fetchSourceRow(entityType, entityId, pageId) {
 
 // Store originals
 const _origPageList = [];
-for (const layer of app._router.stack) {
+for (const layer of (app._router || app.router).stack) {
   if (layer.route && layer.route.path === '/api/pages' && layer.route.methods.get) {
     _origPageList.push(layer.route.handle);
   }
@@ -1384,7 +1384,7 @@ for (const layer of app._router.stack) {
 
 // Re-register page POST with auto-index
 const _origPagePostRoute = (() => {
-  for (const layer of app._router.stack) {
+  for (const layer of (app._router || app.router).stack) {
     if (layer.route && layer.route.path === '/api/pages' && layer.route.methods.post) {
       return layer.route.handle;
     }
@@ -1394,7 +1394,7 @@ const _origPagePostRoute = (() => {
 
 // Patch page creation to auto-index
 const _origPutPages = (() => {
-  for (const layer of app._router.stack) {
+  for (const layer of (app._router || app.router).stack) {
     if (layer.route && layer.route.path === '/api/pages/:id' && layer.route.methods.put) {
       return layer.route.handle;
     }
@@ -1403,7 +1403,7 @@ const _origPutPages = (() => {
 })();
 
 const _origDeletePages = (() => {
-  for (const layer of app._router.stack) {
+  for (const layer of (app._router || app.router).stack) {
     if (layer.route && layer.route.path === '/api/pages/:id' && layer.route.methods.delete) {
       return layer.route.handle;
     }

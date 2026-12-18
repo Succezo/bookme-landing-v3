@@ -67,8 +67,8 @@ app.use(cors({
     if (!origin) return cb(null, true);
     if (process.env.NODE_ENV !== 'production') return cb(null, true);
     const allowed = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
-    if (allowed.length === 0 || allowed.includes(origin)) return cb(null, true);
-    cb(new Error('CORS not allowed'));
+    if (allowed.includes(origin) || origin === process.env.FRONTEND_URL) return cb(null, true);
+    cb(null, false);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -76,7 +76,8 @@ app.use(cors({
   maxAge: 86400,
 }));
 app.set('trust proxy', ['loopback', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']);
-app.use(express.json({ limit: '1mb' })); // Increased from 50mb to prevent memory exhaustion
+const paymentWebhook = require('./payment-webhook');
+app.use(express.json({ limit: '1mb', verify: paymentWebhook.capture }));
 const { timeout } = require('./middlewares/timeout');
 app.use(timeout(30000, 'Request timed out')); // 30s hard timeout
 app.use((req, res, next) => {
@@ -123,7 +124,8 @@ const { userRateLimiter, strictUserLimiter } = require('./middlewares/userRateLi
 
 // CSRF for mutating requests
 const { csrf } = require('./middlewares/csrf');
-app.use(csrf);
+app.use((req, res, next) => req.method === 'POST' && req.path === paymentWebhook.path
+  ? next() : csrf(req, res, next));
 
 // ── Storage (multer) ─────────────────────────────────────────
 const storage = multer.diskStorage({
@@ -139,6 +141,17 @@ const upload = multer({ storage, fileFilter: uploadFileFilter, limits: { fileSiz
 
 // ── Database ─────────────────────────────────────────────────
 const db = new Database(path.join(DATA_DIR, 'bookme.db'));
+app.get('/api/health', (req, res) => {
+  let database = 'unavailable';
+  try {
+    if (db.prepare('SELECT 1 AS ready').get().ready === 1) database = 'connected';
+  } catch { /* Report unavailable without disclosing driver internals. */ }
+  res.set('Cache-Control', 'no-store').json({
+    status: database !== 'connected' ? 'degraded' : PATCH_FAILURES.size ? 'degraded' : 'ok', failedModules: PATCH_FAILURES.size,
+    database, uptime: Math.floor(process.uptime()), timestamp: new Date().toISOString()
+  });
+});
+
 
 // Enable WAL mode for concurrent reads
 db.pragma('journal_mode = WAL');
@@ -878,23 +891,14 @@ console.log(`[patches] Loaded ${LOADED_PATCHES.size} patches total`);
 function seedDefaults() {
   const existing = db.prepare('SELECT count(*) as c FROM admins').get().c;
   if (existing === 0) {
-    const defaultPw = require('crypto').randomBytes(16).toString('hex').slice(0, 12);
-    const pw = bcrypt.hashSync(defaultPw, 10);
-    db.prepare('INSERT INTO admins (id, email, password, name) VALUES (?,?,?,?)')
-      .run(uuidv4(), 'admin@bookme.local', pw, 'Admin');
-    console.log('\n' + '═'.repeat(60));
-    console.log('  FIRST RUN — Admin account created:');
-    console.log('  URL:    http://localhost:3001/login');
-    console.log('  Email:  admin@bookme.local');
-    if (process.env.NODE_ENV === 'production') {
-      console.log('  Password: [set via environment variables]');
-    } else {
-      console.log('  Pass:   ' + defaultPw);
+    const email = (process.env.BOOTSTRAP_ADMIN_EMAIL || 'admin@bookme.local').trim().toLowerCase();
+    const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    if (!password || password.length < 16 || Buffer.byteLength(password) > 72 || !/^[^@\s]+@[^@\s]+$/.test(email)) {
+      throw new Error('First installation requires BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD (16 characters minimum, 72 bytes maximum)');
     }
-    console.log('  Change it immediately after first login!');
-    console.log('═'.repeat(60) + '\n');
-    console.log('  ⚠️    Change it immediately after login!');
-    console.log('═'.repeat(60) + '\n');
+    db.prepare('INSERT INTO admins (id, email, password, name) VALUES (?,?,?,?)')
+      .run(uuidv4(), email, bcrypt.hashSync(password, 12), 'Admin');
+    console.log('Administrator created. Remove bootstrap credentials from the environment.');
   }
 
   // Ensure critical tables for new features exist
@@ -1355,47 +1359,41 @@ app.get('/api/setup/status', (req, res) => {
 });
 
 // POST setup – create first admin (SECURITY: only when no admin exists)
-app.post('/api/setup', (req, res) => {
-  const existingCount = db.prepare('SELECT COUNT(*) as c FROM admins').get().c;
-  if (existingCount > 0) {
-    return res.status(403).json({ error: 'Setup already complete. This endpoint is permanently disabled.' });
-  }
-  const { email, password, name, siteName } = req.body;
-  if (!email || !password) return res.status(400).json({ error: 'email and password required' });
-  const pw = bcrypt.hashSync(password, 12);
-  db.prepare('INSERT INTO admins (id,email,password,name) VALUES (?,?,?,?)')
-    .run(uuidv4(), email, pw, name || 'Admin');
-  if (siteName) {
-    db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run('site_name', siteName);
-  }
-  res.json({ message: 'Setup complete' });
-});
-
-// ── 2. Auth ──────────────────────────────────────────────────
+// Initial provisioning is restricted to the server environment.
+app.post('/api/setup', (req, res) => res.status(403).json({ error: 'Public setup disabled' }));
 
 app.post('/api/auth/login', strictUserLimiter, (req, res) => {
-  const { email, password } = req.body;
-  if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
+  const { email, password } = req.body || {};
+  if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
   }
-  const admin = db.prepare('SELECT * FROM admins WHERE email=?').get(email);
+  const admin = db.prepare('SELECT * FROM admins WHERE email=? COLLATE NOCASE').get(email.trim());
   if (!admin || !bcrypt.compareSync(password, admin.password)) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
-  const tokenJwt = jwt.sign({ id: admin.id, email: admin.email, role: admin.role, jti: require('crypto').randomUUID() }, JWT_SECRET, { expiresIn: '7d' });
+  const token = jwt.sign({ id: admin.id, email: admin.email, role: admin.role, jti: require('crypto').randomUUID() }, JWT_SECRET, { expiresIn: '7d' });
   res.json({ token, admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role } });
 });
 
 app.post('/api/auth/register', auth, (req, res) => {
-  const { email, password, name } = req.body;
-  if (!email || !password) return res.status(400).json({ error: 'Required fields missing' });
-  // Hard-code role - never accept role from request body (privilege escalation prevention)
-  const pw = bcrypt.hashSync(password, 12);
+  const actor = db.prepare('SELECT role FROM admins WHERE id=?').get(req.admin.id);
+  if (actor?.role !== 'admin') return res.status(403).json({ error: 'Administrator required' });
+  const { email: input, password, name: display, role = 'admin' } = req.body || {};
+  const email = typeof input === 'string' ? input.trim().toLowerCase() : '';
+  const name = typeof display === 'string' ? display.trim().slice(0, 100) : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 ||
+      typeof password !== 'string' || password.length < 12 || Buffer.byteLength(password) > 72 ||
+      !['admin', 'editor', 'viewer'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid email, password or role' });
+  }
+  if (db.prepare('SELECT 1 FROM admins WHERE email=? COLLATE NOCASE').get(email)) {
+    return res.status(409).json({ error: 'Email already registered' });
+  }
   const id = uuidv4();
-  const safeName = (name || '').toString().slice(0, 100);
-  db.prepare('INSERT INTO admins (id,email,password,name,role) VALUES (?,?,?,?,?)').run(id, email, pw, safeName, 'admin');
+  db.prepare('INSERT INTO admins (id,email,password,name,role) VALUES (?,?,?,?,?)')
+    .run(id, email, bcrypt.hashSync(password, 12), name, role);
   logAudit(req.admin.id, 'user_create', `Created user ${email}`);
-  res.json({ id, email, name, role });
+  res.status(201).json({ id, email, name, role });
 });
 
 app.get('/api/auth/me', auth, (req, res) => {
@@ -2379,16 +2377,7 @@ app.get('/api/dashboard/stats', auth, (req, res) => {
   res.json({ pages: count('pages'), bookings: count('bookings'), contacts: count('crm_contacts'), leads: count('crm_leads') });
 });
 
-app.get('/api/health', (req, res) => {
-  let database = 'unavailable';
-  try {
-    if (db.prepare('SELECT 1 AS ready').get().ready === 1) database = 'connected';
-  } catch { /* Report unavailable without disclosing driver internals. */ }
-  res.set('Cache-Control', 'no-store').json({
-    status: database !== 'connected' ? 'degraded' : PATCH_FAILURES.size ? 'degraded' : 'ok', failedModules: PATCH_FAILURES.size,
-    database, uptime: Math.floor(process.uptime()), timestamp: new Date().toISOString()
-  });
-});
+
 
 // ── 21. Public Page Renderer ─────────────────────────────────
 
@@ -4611,7 +4600,7 @@ if (process.env.NODE_ENV === 'production' && !process.env.DISABLE_HTTPS_REDIRECT
 app.use(express.static(path.join(APP_DIR, '..', 'frontend', 'dist')));
 
 // SPA fallback
-app.get('*', (req, res) => {
+app.get('/{*splat}', (req, res) => {
   if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/') || req.path.startsWith('/ws')) {
     return res.status(404).json({ error: 'Not found' });
   }

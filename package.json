@@ -4,6 +4,8 @@
   "description": "BookMe — AI-powered landing page platform with booking, CRM, payments, and analytics",
   "private": true,
   "scripts": {
+    "test:startup": "node backend/tests/startup.cjs",
+    "test:readiness": "node backend/tests/startup.cjs --strict",
     "setup": "cd backend && node setup.js",
     "dev": "cd backend && node server.js",
     "deploy": "bash deploy.sh",
@@ -19,7 +21,7 @@
     "test:postgres": "powershell -NoProfile -File scripts/test-postgres.ps1"
   },
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.12.0",
     "npm": ">=10.0.0"
   },
   "workspaces": [

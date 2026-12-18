@@ -13,21 +13,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    // esbuild minification (faster and smaller than terser)
-    minify: 'esbuild',
     // Target modern browsers (covers 95%+ of global traffic)
     target: 'es2020',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        // Split large vendor libs into separate chunks
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
-          charts: ['recharts'],
+        codeSplitting: {
+          groups: [
+            { name: 'charts', test: /node_modules[\/](recharts|d3-[^/]+)/ },
+            { name: 'vendor', test: /node_modules[\/](react|react-dom|react-router|react-router-dom)[\/]/ },
+          ],
         },
-        // Consistent asset naming for long-term caching
-        chunkFileNames: 'assets/[name]-[hash].js',
-        entryFileNames: 'assets/[name]-[hash].js',
-        assetFileNames: 'assets/[name]-[hash].[ext]',
       },
     },
     // Warn on chunks > 1MB (esbuild minified)

@@ -1014,7 +1014,7 @@ async function autoCreateMeetingForBooking(bookingId) {
 }
 
 // Monkey-patch the booking POST endpoint to auto-create meetings
-const bookingPostRoute = app._router.stack.find(l => {
+const bookingPostRoute = (app._router || app.router).stack.find(l => {
   try { return l.route?.path === '/api/pages/:pageId/bookings' && l.route?.methods?.post; } catch { return false; }
 });
 
