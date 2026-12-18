@@ -34,7 +34,7 @@ function comparePassword(password, hash) {
   return bcrypt.compareSync(password, hash);
 }
 
-function generateToken(userId, type) {
+function generateToken(userId, type = 'access') {
   const secret = type === 'refresh' ? config.REFRESH_TOKEN_SECRET : config.JWT_SECRET;
   const expiry = type === 'refresh' ? config.REFRESH_TOKEN_EXPIRY : config.JWT_EXPIRY;
   const jti = crypto.randomUUID();
@@ -44,7 +44,12 @@ function generateToken(userId, type) {
 function verifyToken(token, type) {
   type = type || 'access';
   const secret = type === 'refresh' ? config.REFRESH_TOKEN_SECRET : config.JWT_SECRET;
-  const decoded = jwt.verify(token, secret);
+  const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
+  // Server-issued admin sessions use id, utility-issued sessions use userId.
+  if (decoded.purpose || (decoded.type || 'access') !== type || !(decoded.userId || decoded.id)) {
+    throw new Error('Invalid token purpose');
+  }
+  decoded.userId ??= decoded.id;
   if (decoded.jti && isBlacklisted(decoded.jti)) {
     const err = new Error('Token has been revoked');
     err.name = 'TokenRevokedError';

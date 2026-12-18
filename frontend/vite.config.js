@@ -12,7 +12,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    sourcemap: false,
     // esbuild minification (faster and smaller than terser)
     minify: 'esbuild',
     // Target modern browsers (covers 95%+ of global traffic)
@@ -23,7 +23,6 @@ export default defineConfig({
         manualChunks: {
           vendor: ['react', 'react-dom', 'react-router-dom'],
           charts: ['recharts'],
-          pdf: ['jspdf', 'html2canvas'],
         },
         // Consistent asset naming for long-term caching
         chunkFileNames: 'assets/[name]-[hash].js',

@@ -2380,7 +2380,14 @@ app.get('/api/dashboard/stats', auth, (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: PATCH_FAILURES.size ? 'degraded' : 'ok', failedModules: PATCH_FAILURES.size, timestamp: new Date().toISOString() });
+  let database = 'unavailable';
+  try {
+    if (db.prepare('SELECT 1 AS ready').get().ready === 1) database = 'connected';
+  } catch { /* Report unavailable without disclosing driver internals. */ }
+  res.set('Cache-Control', 'no-store').json({
+    status: database !== 'connected' ? 'degraded' : PATCH_FAILURES.size ? 'degraded' : 'ok', failedModules: PATCH_FAILURES.size,
+    database, uptime: Math.floor(process.uptime()), timestamp: new Date().toISOString()
+  });
 });
 
 // ── 21. Public Page Renderer ─────────────────────────────────
